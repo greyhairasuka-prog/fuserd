@@ -278,7 +278,7 @@ func (m *Manager) CreateManagedPending(p Player, slotID, queue string) (Ticket, 
 	defer m.mu.Unlock()
 	ended := m.expire()
 	ended = append(ended, m.leave(p.ID)...)
-	if queue != QueueFreestylePrivate {
+	if queue != QueueFreestylePrivate && queue != QueueBattleCasual && queue != QueueBattleRanked {
 		queue = QueueFreestylePublic
 	}
 	t := &Ticket{ID: "ticket-" + randomID(), PlayerID: p.ID, Queue: queue,

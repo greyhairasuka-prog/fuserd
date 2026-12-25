@@ -322,6 +322,12 @@ func (s *Server) ownProfile(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if rec, ok, err := s.store.BattleRecord(q.Context(), id); err != nil {
+		return nil, err
+	} else if ok {
+		stats.NumDiscs, stats.MatchmakingRating = rec.NumDiscs, rec.MMR
+		stats.TotalBattleWins, stats.TotalBattleLosses = rec.Wins, rec.Losses
+	}
 	u["hype_profile"] = map[string]any{
 		"num_discs":            stats.NumDiscs,
 		"matchmaking_rating":   stats.MatchmakingRating,

@@ -70,7 +70,7 @@ func (s *Server) routes() []route {
 
 		{"players/active_battle_season/", authOptional, s.activeBattleSeason},
 		{"players/avatar/", authOptional, nil},
-		{"players/battle_stats/", authOptional, nil},
+		{"players/battle_stats/", authOptional, s.battleStats},
 		{"players/block/", authRequired, s.block},
 		{"players/blocked_users/", authRequired, s.blockedUsers},
 		{"players/credits/", authOptional, nil},

@@ -147,6 +147,12 @@ func (s *Server) createTicket(q *request) (any, error) {
 		}
 	}
 	createNew := self.IsCreator || self.ForceCreateNewMatch != 0
+	if (req.Queue == matchmaking.QueueBattleRanked || req.Queue == matchmaking.QueueBattleCasual) && s.fdsEnabled() {
+		if !selfMatched {
+			return nil, errBadRequest("battle ticket has no matching player")
+		}
+		return s.createBattleTicket(q, self, req.Queue)
+	}
 	if req.Queue == matchmaking.QueueFreestylePublic && s.public != nil {
 		if !selfMatched {
 			s.mmLog().Warn("public ticket has no player matching authenticated user", "player", s.logs.TagID(q.playerID()),
@@ -313,10 +319,46 @@ func (s *Server) placeWhenReady(t matchmaking.Ticket, slot *publichost.Slot) {
 			s.mm.FailManaged(slot.ID)
 			s.public.Release(slot.ID)
 			s.mmLog().Warn("managed match placement failed", "slot", slot.ID, "queue", t.Queue, "err", startErr)
-		} else if !s.mm.CompleteManaged(t.ID, slot.ID, slot.Address, slot.PublicPort, s.cfg.Multiplayer.PublicServers.MaxPlayers) {
+		} else if !s.mm.CompleteManaged(t.ID, slot.ID, slot.Address, slot.PublicPort, slot.MaxPlayers) {
 			s.public.Release(slot.ID)
 		}
 	}()
+}
+
+// The client's Battle arena (HypeMultiplayerSettings BattleVenue), at night. The ticket's venue_select is the
+// player's Freestyle choice and is ignored.
+const (
+	battleVenue     = "VenueA_MP"
+	battleTimeOfDay = "night"
+)
+
+// createBattleTicket places a Battle ticket on an FDS container running in Battle mode. The first player's ticket
+// starts the server, which waits there for the opponent.
+func (s *Server) createBattleTicket(q *request, self mmPlayer, queue string) (any, error) {
+	avoid, err := s.keepApart(q.Context(), q.playerID())
+	if err != nil {
+		return nil, err
+	}
+	var skip func(string) bool
+	if avoid != nil {
+		skip = func(slotID string) bool { return anyBlocked(avoid, s.mm.SlotOccupants(slotID)) }
+	}
+	slot, err := s.public.ReserveBattle(queue, q.playerID(), battleVenue, battleTimeOfDay, skip)
+	if errors.Is(err, publichost.ErrCapacity) {
+		return nil, &apiError{http.StatusServiceUnavailable, codeUnknown, "no server available"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	self.IsDJ = true
+	creator := toPlayer(q.playerID(), self)
+	creator.Venue, creator.TimeOfDay = slot.Venue, slot.TimeOfDay
+	t, ended := s.mm.CreateManagedPending(creator, slot.ID, queue)
+	s.logEnded(ended)
+	s.placeWhenReady(t, slot)
+	s.mmLog().Info("battle ticket placing", "player", s.logs.TagID(q.playerID()), "ticket", s.logs.Tag(t.ID),
+		"queue", queue, "slot", slot.ID, "group", groupName(s.modded(q.playerID())))
+	return s.ticketResult(t, matchmaking.Session{}), nil
 }
 
 // createPrivateFDSTicket gives a private ticket an FDS container of its own: the creator joins it like any server
@@ -397,6 +439,7 @@ func (s *Server) cancelTicket(q *request) (any, error) {
 	ended, err := s.mm.CancelTicket(req.TicketID, q.playerID())
 	if s.public != nil && found && prior.Status == matchmaking.StatusPlacing {
 		// A cancelled pending ticket no longer needs its reserved connection slot.
+		s.public.Unassign(prior.SlotID, q.playerID())
 		s.public.Release(prior.SlotID)
 	}
 	s.logEnded(ended)
@@ -458,6 +501,10 @@ func matchmakerData(sess matchmaking.Session) string {
 		Name    string   `json:"name"`
 		Players []player `json:"players"`
 	}
+	ranked := 0
+	if sess.Queue == matchmaking.QueueBattleRanked {
+		ranked = 1
+	}
 	djs := team{Name: "djs", Players: []player{}}
 	spectators := team{Name: "spectators", Players: []player{}}
 	for i, m := range sess.Members {
@@ -480,7 +527,7 @@ func matchmakerData(sess matchmaking.Session) string {
 			"venue_time_of_day":           str(tod),
 			"platform":                    str(m.Platform),
 			"crossplay_required_platform": num(0),
-			"is_ranked":                   num(0),
+			"is_ranked":                   num(ranked),
 			"matchmaking_rating":          num(0),
 		}}
 		if m.IsDJ || i == 0 {

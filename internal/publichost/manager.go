@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"slices"
 	"sync"
 	"time"
 )
@@ -63,6 +64,12 @@ type Slot struct {
 	// or viewers, never drained when empty; clients reach it through main_stage/servers/. MaxPlayers is its capacity.
 	MainStage  bool
 	MaxPlayers int
+	// Battle is the queue of a Battle server (ReserveBattle), "" otherwise: two assigned players, never shared with
+	// Freestyle tickets, viewers or the session browser.
+	Battle        string
+	battlePlayers []int64
+	battleSeen    []int64 // everyone ever placed, for results: a quitter leaves battlePlayers
+	joinedAt      time.Time // when a status first reported a player
 	Address    string
 	Port       int
 	// PublicPort is the port announced to clients; it differs from Port behind a port forward or tunnel.
@@ -283,7 +290,7 @@ func (m *Manager) ReserveAnyForExcept(keys []Key, venue, timeOfDay string, skip 
 				break
 			}
 		}
-		if compatible && !s.Private && !s.MainStage && !s.stopped && !s.draining && s.remote+s.reserved < m.cfg.MaxPlayers &&
+		if compatible && s.Battle == "" && !s.Private && !s.MainStage && !s.stopped && !s.draining && s.remote+s.reserved < m.cfg.MaxPlayers &&
 			(!dj || m.cfg.MaxDJs <= 0 || s.performers() < m.cfg.MaxDJs) && (skip == nil || !skip(s.ID)) {
 			s.reserve(dj)
 			return s, nil
@@ -301,6 +308,75 @@ func (m *Manager) ReservePrivate(k Key, venue, timeOfDay string) (*Slot, error) 
 		return nil, ErrCapacity
 	}
 	return m.newSlot(k, venue, timeOfDay, true, false, true)
+}
+
+// EMultiplayerGameplayStage::Battle_WaitForPlayers, and how long after the first player arrived a second one is
+// still sent there (FDS waits 90 s, and the game needs time to travel and load).
+const (
+	battleWaitStage  = 12
+	battleJoinWindow = 60 * time.Second
+	battlePlayers    = 2
+)
+
+// ReserveBattle places a Battle ticket: in a server of the same queue that has one other player and is still
+// waiting for an opponent, else in a new one. Players are counted by id, so a server is never refilled after
+// someone leaves a match, and a player retrying is not paired with their own earlier ticket.
+func (m *Manager) ReserveBattle(queue string, player int64, venue, timeOfDay string,
+	skip func(slotID string) bool) (*Slot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, ErrCapacity
+	}
+	for _, s := range m.slots {
+		if s.Battle != queue || s.stopped || s.draining {
+			continue
+		}
+		pruneReservations(s)
+		if len(s.battlePlayers) == 1 && s.battlePlayers[0] == player {
+			if s.joinedAt.IsZero() { // never connected: the same server again
+				return s, nil
+			}
+			continue
+		}
+		if len(s.battlePlayers) >= battlePlayers || slices.Contains(s.battlePlayers, player) ||
+			(s.stage != 0 && s.stage != battleWaitStage) ||
+			(!s.joinedAt.IsZero() && (s.remote == 0 || time.Since(s.joinedAt) > battleJoinWindow)) ||
+			(skip != nil && skip(s.ID)) {
+			continue
+		}
+		s.battlePlayers = append(s.battlePlayers, player)
+		if !slices.Contains(s.battleSeen, player) {
+			s.battleSeen = append(s.battleSeen, player)
+		}
+		s.reserve(true)
+		return s, nil
+	}
+	return m.newSlotWith(Key{Rounds: 3, Measures: 32}, venue, timeOfDay, false, false, true, battlePlayers,
+		func(s *Slot) { s.Battle, s.battlePlayers, s.battleSeen = queue, []int64{player}, []int64{player} })
+}
+
+// Unassign takes a player who cancelled its ticket off a Battle server (other slots: nothing to do).
+func (m *Manager) Unassign(id string, player int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.slots[id]; s != nil && s.Battle != "" {
+		s.battlePlayers = slices.DeleteFunc(s.battlePlayers, func(p int64) bool { return p == player })
+	}
+}
+
+// Battle checks a Battle server's token and returns its queue and the players placed in it.
+func (m *Manager) Battle(id, token string) (queue string, players []int64, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.authorized(id, token)
+	if err != nil {
+		return "", nil, err
+	}
+	if s.Battle == "" {
+		return "", nil, ErrUnknownSlot
+	}
+	return s.Battle, slices.Clone(s.battleSeen), nil
 }
 
 // EnsureMainStage starts the persistent Main Stage server unless one is running or starting, and returns it.
@@ -370,7 +446,8 @@ func (m *Manager) newSlot(k Key, venue, timeOfDay string, private, mainStage, dj
 	return m.newSlotWith(k, venue, timeOfDay, private, mainStage, dj, m.cfg.MaxPlayers)
 }
 
-func (m *Manager) newSlotWith(k Key, venue, timeOfDay string, private, mainStage, dj bool, maxPlayers int) (*Slot, error) {
+func (m *Manager) newSlotWith(k Key, venue, timeOfDay string, private, mainStage, dj bool, maxPlayers int,
+	setup ...func(*Slot)) (*Slot, error) {
 	if len(m.slots) >= m.cfg.MaxServers {
 		return nil, ErrCapacity
 	}
@@ -397,6 +474,13 @@ func (m *Manager) newSlotWith(k Key, venue, timeOfDay string, private, mainStage
 	if mainStage {
 		kind = "mainstage"
 	}
+	probe := &Slot{}
+	for _, f := range setup {
+		f(probe)
+	}
+	if probe.Battle != "" {
+		kind = "battle"
+	}
 	id := fmt.Sprintf("fuserd-%s-%d-%d", kind, time.Now().UnixNano(), port)
 	token, err := newRegistrationToken()
 	if err != nil {
@@ -409,6 +493,9 @@ func (m *Manager) newSlotWith(k Key, venue, timeOfDay string, private, mainStage
 	}
 	if !mainStage {
 		s.reserve(dj)
+	}
+	for _, f := range setup {
+		f(s) // before the supervisor goroutine reads the slot
 	}
 	m.slots[id] = s
 	m.runWG.Add(1)
@@ -429,7 +516,7 @@ func (m *Manager) ReserveExistingExcept(skip func(slotID string) bool) (*Slot, e
 	var best *Slot
 	for _, s := range m.slots {
 		pruneReservations(s)
-		if m.closed || s.Private || s.MainStage || s.stopped || s.draining || s.remote+s.reserved >= m.cfg.MaxPlayers ||
+		if m.closed || s.Battle != "" || s.Private || s.MainStage || s.stopped || s.draining || s.remote+s.reserved >= m.cfg.MaxPlayers ||
 			(skip != nil && skip(s.ID)) {
 			continue
 		}
@@ -451,7 +538,7 @@ func (m *Manager) ReserveSlot(id string) error {
 	if s != nil {
 		pruneReservations(s)
 	}
-	if s == nil || s.MainStage || !s.readyFlag || s.stopped || s.draining || s.remote+s.reserved >= m.cfg.MaxPlayers {
+	if s == nil || s.Battle != "" || s.MainStage || !s.readyFlag || s.stopped || s.draining || s.remote+s.reserved >= m.cfg.MaxPlayers {
 		return ErrCapacity
 	}
 	s.reserve(false)
@@ -484,7 +571,7 @@ func (m *Manager) Available(id string) bool {
 	if s != nil {
 		pruneReservations(s)
 	}
-	return s != nil && s.readyFlag && !s.stopped && !s.draining && s.remote+s.reserved < m.cfg.MaxPlayers
+	return s != nil && s.Battle == "" && s.readyFlag && !s.stopped && !s.draining && s.remote+s.reserved < m.cfg.MaxPlayers
 }
 
 // Close runs as fuserd exits. Only the Main Stage server is stopped (fuserd starts a new one when it comes back):
@@ -596,6 +683,9 @@ func (m *Manager) markReady(s *Slot) *Event {
 func (m *Manager) applyStatus(s *Slot, count, stage int) *Event {
 	if count > 0 {
 		s.seenRemote = true
+		if s.joinedAt.IsZero() {
+			s.joinedAt = time.Now()
+		}
 	}
 	if count == 0 && s.seenRemote && !s.draining && !s.MainStage {
 		s.draining = true
@@ -685,7 +775,7 @@ func (m *Manager) SiteSnapshot() map[string]SiteStatus {
 	defer m.mu.Unlock()
 	out := make(map[string]SiteStatus)
 	for id, s := range m.slots {
-		if !s.readyFlag || s.stopped || s.draining || s.MainStage {
+		if !s.readyFlag || s.stopped || s.draining || s.MainStage || s.Battle != "" {
 			continue
 		}
 		stage := -1

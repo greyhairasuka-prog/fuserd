@@ -156,6 +156,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	if _, err := db.Exec(battleSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("battle schema: %w", err)
+	}
 	if _, err := db.Exec(controlSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("control schema: %w", err)

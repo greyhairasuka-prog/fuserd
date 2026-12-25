@@ -28,6 +28,8 @@ func (s *Server) FDSHandler() http.Handler {
 	mux.HandleFunc("POST /fds/v1/register", s.fdsRegister)
 	mux.HandleFunc("POST /fds/v1/status", s.fdsStatus)
 	mux.HandleFunc("POST /fds/v1/exit", s.fdsExit)
+	mux.HandleFunc("POST /fds/v1/battle/player", s.fdsBattlePlayer)
+	mux.HandleFunc("POST /fds/v1/battle/result", s.fdsBattleResult)
 	mux.HandleFunc("POST /fds/v1/mainstage/admit", s.fdsMainStageAdmit)
 	return mux
 }

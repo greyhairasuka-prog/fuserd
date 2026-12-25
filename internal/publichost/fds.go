@@ -161,6 +161,9 @@ func fdsRunArgs(s *Slot, cfg Config, heartbeat time.Duration) []string {
 		"-e", "FDS_SERVER_ACCESS="+access, // as the lobby and the session browser report it
 		"-e", "FDS_ADDRESS="+cfg.Address, // reported in the session browser's beacon reply
 	)
+	if s.Battle != "" {
+		args = append(args, "-e", "FDS_BATTLE=1", "-e", "FDS_MAX_PLAYERS="+strconv.Itoa(s.MaxPlayers))
+	}
 	if s.MainStage {
 		// The Main Stage: FUSER's Main Stage join carries no session token, so FDS checks fuserd's passes
 		// instead (POST /fds/v1/mainstage/admit); it stays up when empty.
