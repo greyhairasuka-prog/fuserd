@@ -1,7 +1,7 @@
 # fuserd — FUSER community web services
 
 `fuserd` is a Go reimplementation of FUSER's web-services REST API (the "Hype backend"). It lets owners of the game
-use its online features again: sign-in, multiplayer matchmaking, the Main Stage, the Diamond Store, profiles,
+use its online features again: sign-in, multiplayer matchmaking, **[Battle mode](#battle-mode) (working)**, the Main Stage, the Diamond Store, profiles,
 following, invites and profile pictures. It also adds features of its own: a community song catalogue, peer-to-peer
 connectivity, and a WebAuthn-protected administrator panel.
 
@@ -20,6 +20,7 @@ This project was coded predominantly using an LLM.
 - [Authentication](#authentication)
 - [Multiplayer matchmaking](#multiplayer-matchmaking)
 - [Public game servers](#public-game-servers)
+- [Battle mode](#battle-mode)
 - [Main Stage](#main-stage)
 - [Community song catalogue](#community-song-catalogue)
 - [Community songs on Google Drive](#community-songs-on-google-drive)
@@ -298,14 +299,7 @@ never finishes its sync.
 
 ### Not served
 
-Battles, feed notifications other than invites, and the server-to-server API.
-
-**Battle mode is off by default.** `players/active_battle_season/` answers the game's own `"noseason"`, so the
-Battle hub stops at sign-in with the game's "battles season down" message instead of reaching matchmaking. Only
-the Battle hub checks the season: multiplayer, the Main Stage, the social hub and the store are unaffected.
-`battle_season.enabled: true` reports `battle_season.name` (`season1` or `season2`) as active again; battle tickets
-are still refused with an error, because fuserd has no battle servers. The startup log shows
-`msg="battle mode" enabled=false`.
+Feed notifications other than invites, and the server-to-server API.
 
 ## Public game servers
 
@@ -357,6 +351,21 @@ their ports.
   (`FDS_SERVER_ACCESS=private`), never shared with public tickets or listed for viewers. Invitees join through the
   usual player-session flow and get tokens for that container. A private session takes a slot from `max_servers`
   like any public one.
+
+## Battle mode
+
+**Battle mode is working.** Two players can find each other from the Battle hub, play a full match with timing bonuses and
+crowd requests, and earn crowns. It has been tested with two players on FUSER EGS v1.4.2.
+
+It needs:
+
+- [public game servers](#public-game-servers) enabled, with an `image` built from the
+  [FDS fork](https://github.com/greyhairasuka-prog/FUSERDedicatedServer), which holds the Battle server;
+- `battle_season.enabled: true`, with `battle_season.name` set to `season1` or `season2`. It's off by default: the
+  Battle hub then shows the game's "battles season down" message.
+
+Each match gets its own FDS container. A second player is placed in a waiting lobby for 60 seconds after the first
+one joins it; later than that, they get a lobby of their own. fuserd keeps each player's crowns and record.
 
 ## Main Stage
 
