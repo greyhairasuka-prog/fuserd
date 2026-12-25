@@ -20,6 +20,7 @@ This project was coded predominantly using an LLM.
 - [Authentication](#authentication)
 - [Multiplayer matchmaking](#multiplayer-matchmaking)
 - [Public game servers](#public-game-servers)
+  - [Playing without a VPN](#playing-without-a-vpn)
 - [Battle mode](#battle-mode)
 - [Main Stage](#main-stage)
 - [Community song catalogue](#community-song-catalogue)
@@ -351,6 +352,48 @@ their ports.
   (`FDS_SERVER_ACCESS=private`), never shared with public tickets or listed for viewers. Invitees join through the
   usual player-session flow and get tokens for that container. A private session takes a slot from `max_servers`
   like any public one.
+
+### Playing without a VPN
+
+A VPN such as Tailscale is optional. `multiplayer.public_servers.address` is the IP address fuserd gives players for
+matches on FDS servers, so it only has to be an address they can reach. Sign-in and menus go to `public_url`, which
+is set up [separately](#https-certificates).
+
+**Home network only**
+
+1. Reserve a fixed IP address for the server machine in your router, such as `192.168.1.50`.
+2. Set `address` to that IP.
+3. Allow inbound UDP on the [game ports](#game-ports) in the server's firewall. On Windows, in an administrator
+   PowerShell:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "FUSER game servers" -Direction Inbound -Protocol UDP -LocalPort 7777,7877,7977,8077 -Profile Private -Action Allow
+   ```
+
+4. Restart fuserd, and stop any idle `fuserd-` container (`docker ps`, then `docker stop <name>`): a server that's
+   already running keeps the old address.
+
+**Over the internet**
+
+1. Set `address` to your public IP address.
+2. Forward the [game ports](#game-ports) (UDP) on your router to the server machine.
+3. Allow them in the server's firewall, as above, with `-Profile Any`.
+4. Restart fuserd and stop idle containers, as above.
+
+Players on the server's own network then connect through the public IP too, which needs a router with NAT loopback
+(hairpin NAT). If your provider doesn't give you a public IP address of your own (CGNAT), port forwarding can't work.
+Use a UDP tunnel service instead: set `address` to the tunnel's IP address, map its ports to the game ports, and set
+`public_base_port` to the tunnel port that maps to `base_port`. The tunnel ports must keep the same spacing.
+
+#### Game ports
+
+Each server uses a game port and a beacon port 100 above it. Game ports start at `base_port` and go up in steps of
+`port_step`, one per server up to `max_servers`. With `base_port` 7777, `port_step` 200 and `max_servers` 2, they are
+`7777`, `7877`, `7977` and `8077`. Adjust the firewall rule and the router to match your settings; a smaller
+`max_servers` means fewer ports to open.
+
+The game's own setting doesn't change: each player keeps `ClientURL` pointed at your server, as in
+[Pointing the game at the server](#pointing-the-game-at-the-server).
 
 ## Battle mode
 
