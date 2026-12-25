@@ -313,7 +313,7 @@ func (s *Server) placeWhenReady(t matchmaking.Ticket, slot *publichost.Slot) {
 			s.mm.FailManaged(slot.ID)
 			s.public.Release(slot.ID)
 			s.mmLog().Warn("managed match placement failed", "slot", slot.ID, "queue", t.Queue, "err", startErr)
-		} else if !s.mm.CompleteManaged(t.ID, slot.ID, slot.Address, slot.Port, s.cfg.Multiplayer.PublicServers.MaxPlayers) {
+		} else if !s.mm.CompleteManaged(t.ID, slot.ID, slot.Address, slot.PublicPort, s.cfg.Multiplayer.PublicServers.MaxPlayers) {
 			s.public.Release(slot.ID)
 		}
 	}()

@@ -468,8 +468,11 @@ type PublicServerConfig struct {
 	Address    string `json:"address"`
 	MaxServers int    `json:"max_servers"`
 	BasePort   int    `json:"base_port"`
-	PortStep   int    `json:"port_step"`
-	MaxPlayers int    `json:"max_players"`
+	// PublicBasePort is the port clients are told for the first server when a port forward or tunnel maps a
+	// different public port to base_port (0 = same as base_port). Later servers add port_step as usual.
+	PublicBasePort int `json:"public_base_port"`
+	PortStep       int `json:"port_step"`
+	MaxPlayers     int `json:"max_players"`
 	// MaxDJs is the performer slots of a lobby (FUSER's MaxNumDJsInSession, 4). "Join a public session" (a DJ
 	// ticket) only goes to a server with a free one - its reported DJs plus the DJs being placed there are below
 	// this - and starts a new server otherwise. "View a public session" and browser joins only need max_players.
@@ -491,6 +494,9 @@ type PublicServerConfig struct {
 	// FDSSessionTokens makes player session ids signed tokens (fdstoken, key derived from token_secret) that FDS
 	// containers require at login (default true). False: containers admit any client (troubleshooting only).
 	FDSSessionTokens bool `json:"fds_session_tokens"`
+	// FDSNetwork: "host" (default; Linux, --network host) or "publish" (Windows / macOS Docker Desktop: the game and
+	// beacon UDP ports are published with -p, and fds_register_url must reach the host, e.g. http://host.docker.internal:8001).
+	FDSNetwork string `json:"fds_network"`
 }
 
 // RegisterURL is the registration API's base URL for FDS containers: fds_register_url, else http://<fds_listen>.
@@ -662,6 +668,9 @@ func (c Config) validate() error {
 		if p.Image == "" || p.GameRoot == "" || p.Address == "" || p.MaxServers < 1 || p.MaxPlayers < 1 || p.MaxDJs < 0 ||
 			p.BasePort < 1 || p.PortStep < 101 || p.BasePort+(p.MaxServers-1)*p.PortStep > 65435 || p.StartupTimeoutSeconds < 1 {
 			return errors.New("multiplayer.public_servers requires image, game_root, address, positive limits, valid ports and startup timeout")
+		}
+		if p.FDSNetwork != "" && p.FDSNetwork != "host" && p.FDSNetwork != "publish" {
+			return errors.New("multiplayer.public_servers.fds_network must be \"host\" or \"publish\"")
 		}
 		if _, port, err := net.SplitHostPort(p.FDSListen); err != nil || port == "" {
 			return errors.New("multiplayer.public_servers.fds_listen must be host:port (e.g. 127.0.0.1:8001)")

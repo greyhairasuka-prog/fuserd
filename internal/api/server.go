@@ -106,7 +106,7 @@ func New(cfg config.Config, st *store.Store, tokens *token.Issuer, verifiers map
 		logs.For(logx.Multiplayer).Info("public fds: settings", "image", p.Image, "max_servers", p.MaxServers,
 			"session_tokens", p.FDSSessionTokens, "pak_key", pakKey != "")
 		s.public = publichost.New(publichost.Config{Image: p.Image, GameRoot: p.GameRoot,
-			Address: p.Address, MaxServers: p.MaxServers, BasePort: p.BasePort, PortStep: p.PortStep,
+			Address: p.Address, MaxServers: p.MaxServers, BasePort: p.BasePort, PublicBasePort: p.PublicBasePort, Network: p.FDSNetwork, PortStep: p.PortStep,
 			MaxPlayers: p.MaxPlayers, MaxDJs: p.MaxDJs, StartupTimeout: time.Duration(p.StartupTimeoutSeconds) * time.Second,
 			RegisterURL: p.RegisterURL(), PakKey: pakKey, TokenPublicKey: tokenPublicKey,
 			Heartbeat: time.Duration(p.FDSHeartbeatSeconds) * time.Second},

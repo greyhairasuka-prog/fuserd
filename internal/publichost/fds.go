@@ -142,17 +142,25 @@ func fdsRunArgs(s *Slot, cfg Config, heartbeat time.Duration) []string {
 	if s.Private {
 		access = "private"
 	}
-	args := []string{"run", "-d", "--rm", "--name", s.ID, "--network", "host",
-		"--mount", "type=bind,src=" + cfg.GameRoot + ",dst=/fuser,readonly",
-		"-e", "FDS_PORT=" + strconv.Itoa(s.Port),
-		"-e", "FDS_SLOT_ID=" + s.ID,
-		"-e", "FDS_REGISTER_URL=" + strings.TrimRight(cfg.RegisterURL, "/"),
-		"-e", "FDS_HEARTBEAT_SECONDS=" + strconv.Itoa(int(heartbeat/time.Second)),
-		"-e", "FDS_ROUNDS=" + strconv.Itoa(s.Key.Rounds),
-		"-e", "FDS_TURN_MEASURES=" + strconv.Itoa(s.Key.Measures),
-		"-e", "FDS_SERVER_ACCESS=" + access, // as the lobby and the session browser report it
-		"-e", "FDS_ADDRESS=" + cfg.Address, // reported in the session browser's beacon reply
+	args := []string{"run", "-d", "--rm", "--name", s.ID}
+	if cfg.Network == "publish" {
+		p := strconv.Itoa(s.Port)
+		b := strconv.Itoa(s.Port + 100) // session-browser beacon
+		args = append(args, "-p", p+":"+p+"/udp", "-p", b+":"+b+"/udp")
+	} else {
+		args = append(args, "--network", "host")
 	}
+	args = append(args,
+		"--mount", "type=bind,src="+cfg.GameRoot+",dst=/fuser,readonly",
+		"-e", "FDS_PORT="+strconv.Itoa(s.Port),
+		"-e", "FDS_SLOT_ID="+s.ID,
+		"-e", "FDS_REGISTER_URL="+strings.TrimRight(cfg.RegisterURL, "/"),
+		"-e", "FDS_HEARTBEAT_SECONDS="+strconv.Itoa(int(heartbeat/time.Second)),
+		"-e", "FDS_ROUNDS="+strconv.Itoa(s.Key.Rounds),
+		"-e", "FDS_TURN_MEASURES="+strconv.Itoa(s.Key.Measures),
+		"-e", "FDS_SERVER_ACCESS="+access, // as the lobby and the session browser report it
+		"-e", "FDS_ADDRESS="+cfg.Address, // reported in the session browser's beacon reply
+	)
 	if s.MainStage {
 		// The Main Stage: FUSER's Main Stage join carries no session token, so FDS checks fuserd's passes
 		// instead (POST /fds/v1/mainstage/admit); it stays up when empty.

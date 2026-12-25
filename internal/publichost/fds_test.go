@@ -359,3 +359,19 @@ func TestFDSMainStageLive(t *testing.T) {
 		t.Fatalf("live %+v %v", live, ok)
 	}
 }
+
+// Docker Desktop (Windows / macOS) has no host networking: "publish" maps the game and beacon UDP ports instead.
+func TestFDSRunArgsPublish(t *testing.T) {
+	m := newFDSManager(t, 1, 3)
+	m.cfg.Network = "publish"
+	s := &Slot{ID: "fuserd-public-1-7777", Key: Key{Rounds: 1, Measures: 32}, Port: 7777, regToken: "0123456789abcdef"}
+	line := strings.Join(fdsRunArgs(s, m.cfg, m.cfg.Heartbeat), " ")
+	for _, want := range []string{"-p 7777:7777/udp", "-p 7877:7877/udp"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("missing %q in %q", want, line)
+		}
+	}
+	if strings.Contains(line, "--network host") {
+		t.Fatalf("host networking in publish mode: %q", line)
+	}
+}

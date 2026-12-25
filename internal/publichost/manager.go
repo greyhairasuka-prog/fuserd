@@ -27,6 +27,8 @@ var (
 type Config struct {
 	Image, GameRoot, Address                   string
 	MaxServers, BasePort, PortStep, MaxPlayers int
+	// PublicBasePort: announced port of the first slot when the public port differs from the local one (0 = same).
+	PublicBasePort int
 	// MaxDJs is a lobby's performer slots: a DJ ticket only joins a server with a free one (0 = no check).
 	MaxDJs         int
 	StartupTimeout time.Duration
@@ -39,6 +41,9 @@ type Config struct {
 	// TokenPublicKey is the public key of fuserd's session-token signer (fdstoken); an FDS container that has it
 	// admits only clients with a valid token (FDS_TOKEN_PUBLIC_KEY). Empty: containers admit anyone.
 	TokenPublicKey string
+	// Network is how containers get their ports: "host" (default, Linux: --network host) or "publish" (Windows /
+	// macOS Docker Desktop, where host networking does not reach the host: -p for the game and beacon UDP ports).
+	Network string
 }
 
 type Key struct{ Rounds, Measures int }
@@ -60,6 +65,8 @@ type Slot struct {
 	MaxPlayers int
 	Address    string
 	Port       int
+	// PublicPort is the port announced to clients; it differs from Port behind a port forward or tunnel.
+	PublicPort int
 	ready      chan struct{}
 	err        error
 	readyFlag  bool
@@ -344,10 +351,18 @@ func (m *Manager) MainStageServer() (address string, port int, ready bool) {
 	defer m.mu.Unlock()
 	for _, s := range m.slots {
 		if s.MainStage && !s.stopped {
-			return s.Address, s.Port, s.readyFlag
+			return s.Address, s.PublicPort, s.readyFlag
 		}
 	}
 	return "", 0, false
+}
+
+// publicPort is the port clients are told for a slot listening on the local port.
+func (m *Manager) publicPort(local int) int {
+	if m.cfg.PublicBasePort <= 0 {
+		return local
+	}
+	return local - m.cfg.BasePort + m.cfg.PublicBasePort
 }
 
 // newSlot starts a server on the first free port. Called with m.mu held.
@@ -388,7 +403,7 @@ func (m *Manager) newSlotWith(k Key, venue, timeOfDay string, private, mainStage
 		return nil, err
 	}
 	s := &Slot{ID: id, Key: k, TimeOfDay: randomTimeOfDay(), Venue: venue, Private: private, MainStage: mainStage,
-		MaxPlayers: maxPlayers, Address: m.cfg.Address, Port: port, ready: make(chan struct{}), regToken: token}
+		MaxPlayers: maxPlayers, Address: m.cfg.Address, Port: port, PublicPort: m.publicPort(port), ready: make(chan struct{}), regToken: token}
 	if TimeOfDayValid(timeOfDay) {
 		s.TimeOfDay = timeOfDay
 	}
